@@ -27,7 +27,6 @@ jobs:
           mkdir -p /tmp/shots
           swiftc scripts/tmp/input.swift -o /tmp/input
           swiftc scripts/tmp/target.swift -o /tmp/target
-          node scripts/tmp/keys.js 2>&1 | tee /tmp/shots/keys.log
       - timeout-minutes: 5
         if: always()
         run: |
