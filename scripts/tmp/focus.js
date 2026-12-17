@@ -37,11 +37,10 @@ app.whenReady().then(async () => {
     for (const [name, remedy] of Object.entries(remedies)) {
       if (app.isHidden()) app.show();
       bar.showInactive();
-      const target = frontApp();
-      if (target.id) execSync("pkill -f /tmp/target || true");
+      try { execSync("pkill -x target"); } catch {}
       spawn("/tmp/target", [], { detached: true, stdio: "ignore" });
       await wait(2500);
-      const { pid } = frontApp();
+      const pid = Number(execSync("pgrep -x target").toString());
       const w = new BrowserWindow({ focusable: false, frame: false, transparent: true, resizable: false, show: false, skipTaskbar: true, alwaysOnTop: true, width: 352, height: 200, x: 336, y: 90, ...type });
       w.setAlwaysOnTop(true, "floating");
       everywhere(w);
