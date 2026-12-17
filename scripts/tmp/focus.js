@@ -71,17 +71,4 @@ app.whenReady().then(async () => {
     execSync("open -a TextEdit");
     await wait(1500);
   }
-  // 4. Does the Dock's room change on its own?
-  for (const size of [30, 90]) {
-    execSync(`defaults write com.apple.dock tilesize -int ${size}; killall Dock`);
-    await wait(5000);
-    log("dock", size, screen.getPrimaryDisplay().workArea);
-  }
-  execSync("defaults write com.apple.dock tilesize -int 90; killall Dock");
-  await wait(4000);
-  for (const name of ["Calculator", "Notes", "Music", "Photo Booth", "Mail", "Maps", "Reminders", "Calendar", "Preview", "Chess"]) {
-    try { execSync(`open -a "${name}"`, { stdio: "ignore" }); } catch {}
-    await wait(1500);
-  }
-  log("opened", screen.getPrimaryDisplay().workArea);
 }).then(() => app.exit(0), (e) => { console.error("R", e); app.exit(1); });

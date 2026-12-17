@@ -1,81 +1,100 @@
 // Temporary experiment. Runs only on a GitHub runner.
 if (!process.env.GITHUB_ACTIONS) throw Error("Runner only");
-const { execFileSync } = require("node:child_process");
+const { execFileSync, spawn } = require("node:child_process");
 const { setTimeout: wait } = require("node:timers/promises");
+const fs = require("node:fs");
 const ffi = require("koffi");
+const { frontWindow } = require("../../app/controls/front");
+const driver = require("../../app/native");
 const lib = ffi.load("/System/Library/Frameworks/ApplicationServices.framework/ApplicationServices");
 const keyboard = lib.func("void *CGEventCreateKeyboardEvent(void *, uint16_t, bool)");
+const source = lib.func("void *CGEventSourceCreate(int)");
 const unicode = lib.func("void CGEventKeyboardSetUnicodeString(void *, unsigned long, const void *)");
 const flags = lib.func("void CGEventSetFlags(void *, uint64_t)");
 const post = lib.func("void CGEventPost(int, void *)");
 const release = lib.func("void CFRelease(void *)");
-console.log("trusted", lib.func("bool AXIsProcessTrusted()")());
-const event = (code, down, text) => {
-  const e = keyboard(null, code, down);
-  flags(e, 0);
+const log = (x) => console.log("R " + JSON.stringify(x));
+const variants = {
+  "hid, none": [0, null],
+  "session, none": [1, null],
+  "hid, private": [0, source(-1)],
+  "session, private": [1, source(-1)],
+  "session, combined": [1, source(0)],
+  "annotated, none": [2, null],
+};
+const event = ([tap, src], code, down, text, mask = 0) => {
+  const e = keyboard(src, code, down);
+  flags(e, mask);
   if (text) unicode(e, text.length, Buffer.from(text, "utf16le"));
-  post(0, e);
+  post(tap, e);
   release(e);
 };
-const clusters = (t) => [...new Intl.Segmenter("und", { granularity: "grapheme" }).segment(t)].map((s) => s.segment);
-const modes = {
-  chunk12: (t) => t.match(/.{1,12}/gsu),
-  cluster: clusters,
-};
-const send = async (mode, text, code = 0) => {
-  const parts = modes[mode](text);
-  for (let i = 0; i < parts.length; i++) {
-    event(code, true, parts[i]);
-    event(code, false, parts[i]);
-    if (mode === "cluster" ? i % 60 === 59 : i % 5 === 4) await wait(12);
-  }
-};
-const fs = require("node:fs");
+const put = (v, part) => { event(v, 0, true, part); event(v, 0, false, part); };
 const read = () => { const t = fs.readFileSync("/tmp/target.txt", "utf8"); const n = t.indexOf("\n"); return [t.slice(0, n), t.slice(n + 1)]; };
-const input = (id) => console.log(id, execFileSync("/tmp/input", [id], { encoding: "utf8" }).replace(/\n/g, " | "));
-const key = async (code) => { event(code, true); event(code, false); await wait(250); };
-const clear = async () => { fs.writeFileSync("/tmp/clear", ""); await wait(200); };
+const clear = async () => { fs.writeFileSync("/tmp/clear", ""); while (fs.existsSync("/tmp/clear")) await wait(20); await wait(150); };
+const input = (id) => log(id + " " + execFileSync("/tmp/input", [id], { encoding: "utf8" }).replace(/\n/g, " | "));
 async function main() {
-  require("node:child_process").spawn("/tmp/target", [], { detached: true, stdio: "ignore" });
+  spawn("/tmp/target", [], { detached: true, stdio: "ignore" });
   await wait(5000);
-  console.log("target", read());
-  const samples = ["hello, (38*12)-17.", "38*12-17=", "é é 👨‍👩‍👧‍👦🇦🇺👍🏽 नमस्ते क्षि 한국어 สวัสดี ภาษา", "你好，world\nnext\tline"];
-  for (const source of ["com.apple.keylayout.ABC", "com.apple.inputmethod.SCIM.ITABC", "com.apple.inputmethod.Kotoeri.RomajiTyping.Japanese"]) {
-    input(source);
-    await wait(1000);
-    for (const mode of ["chunk12", "cluster"])
-      for (const sample of samples) {
-        await clear();
-        await send(mode, sample);
-        await wait(900);
-        const [state, raw] = read();
-        console.log(JSON.stringify({ state, source: source.split(".").at(-1), mode, ok: raw === sample, sample, got: raw }));
-        await key(53);
-        await key(53);
-      }
-    execFileSync("/usr/sbin/screencapture", ["-x", "/tmp/shots/" + source + ".png"]);
+  const text = "The quick brown fox jumps over the lazy dog. ".repeat(5);
+  for (const [name, v] of Object.entries(variants)) {
+    await clear();
+    // The loop in main.js: check the window and the keyboard before each part.
+    const seen = [];
+    for (const chunk of text.match(/.{1,60}/gsu)) {
+      const window = frontWindow();
+      seen.push([window, driver.typing()].join(" "));
+      for (const part of chunk.match(/.{1,12}/gsu)) put(v, part);
+      await wait(12);
+    }
+    const t = performance.now(), after = [];
+    while (performance.now() - t < 80) { if (driver.typing()) after.push(Math.round(performance.now() - t)); await wait(5); }
+    await wait(1500);
+    log({ name, typingBeforeParts: seen, after, delivered: read()[1] === text });
+    // A key from anywhere else must still count, also right after ours.
+    put(v, "x");
+    put(variants["hid, none"], "y");
+    let noticed = false;
+    const t2 = performance.now();
+    while (performance.now() - t2 < 60) { noticed ||= driver.typing(); await wait(3); }
+    log({ name, otherKeyNoticed: noticed });
+    await wait(300);
+  }
+  const pinyin = "com.apple.inputmethod.SCIM.ITABC";
+  input(pinyin);
+  await wait(1500);
+  await clear();
+  for (const code of [45, 34]) { event([0, null], code, true); event([0, null], code, false); await wait(200); }
+  log({ control: "n i as real keys", read: read() });
+  event([0, null], 53, true); event([0, null], 53, false);
+  for (const [name, v] of Object.entries(variants)) {
+    await clear();
+    for (const c of "ni hao, (1)") put(v, c);
+    await wait(600);
+    log({ pinyin: name, read: read() });
   }
   input("com.apple.keylayout.ABC");
-  await wait(500);
-  const long = "The quick brown fox jumps over the lazy dog. ".repeat(111).slice(0, 5000);
-  for (const mode of ["chunk12", "cluster", "chunk12", "cluster"]) {
-    await clear();
-    const start = performance.now();
-    await send(mode, long);
-    const sent = performance.now() - start;
-    let got = "";
-    for (let i = 0; i < 100 && got.length < 5000; i++) { await wait(50); got = read()[1]; }
-    console.log(JSON.stringify({ mode, sentMs: Math.round(sent), shownMs: Math.round(performance.now() - start), ok: got === long, length: got.length }));
-  }
+  await wait(1000);
+  for (const name of ["hid, none", "session, none"])
+    for (const size of [12, 24, 60, 240])
+      for (const each of [12, 1]) {
+        await clear();
+        const sample = text.slice(0, size);
+        const t = performance.now();
+        for (const part of sample.match(new RegExp(".{1," + each + "}", "gsu"))) put(variants[name], part);
+        const sent = performance.now() - t;
+        while (read()[1].length < size && performance.now() - t < 20000) await wait(5);
+        log({ name, size, each, sent: Math.round(sent), shown: Math.round(performance.now() - t), ok: read()[1] === sample });
+      }
+  // Do system shortcuts still work? Command Space opens Spotlight.
   execFileSync("/usr/bin/open", ["-a", "Calculator"]);
-  await wait(6000);
-  for (const mode of ["chunk12", "cluster"]) {
-    await key(53); await key(53);
-    await send(mode, "38*12-17");
-    await wait(800);
-    execFileSync("/usr/sbin/screencapture", ["-x", "/tmp/shots/calc-" + mode + ".png"]);
-    await key(36);
-    execFileSync("/usr/sbin/screencapture", ["-x", "/tmp/shots/calc-" + mode + "-done.png"]);
+  await wait(5000);
+  for (const [name, v] of Object.entries(variants)) {
+    event(v, 53, true); event(v, 53, false); event(v, 53, true); event(v, 53, false);
+    await wait(300);
+    for (const c of "38*12-17") put(v, c);
+    await wait(700);
+    execFileSync("/usr/sbin/screencapture", ["-x", "/tmp/shots/calc-" + name.replace(", ", "-") + ".png"]);
   }
 }
 main().then(() => process.exit(), (e) => { console.error(e); process.exit(1); });
