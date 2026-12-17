@@ -20,11 +20,19 @@ jobs:
         with:
           node-version: 24
       - run: npm ci --ignore-scripts
-      - run: |
+      - run: npm run 2>/dev/null; node node_modules/electron/install.js || true
+      - timeout-minutes: 6
+        run: |
           sw_vers
           mkdir -p /tmp/shots
           swiftc scripts/tmp/input.swift -o /tmp/input
-          node scripts/tmp/keys.js
+          swiftc scripts/tmp/target.swift -o /tmp/target
+          node scripts/tmp/keys.js 2>&1 | tee /tmp/shots/keys.log
+      - timeout-minutes: 5
+        if: always()
+        run: |
+          pkill -f /tmp/target || true
+          node scripts/start.js scripts/tmp/focus.js 2>&1 | tee /tmp/shots/focus.log
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always()
         with:
