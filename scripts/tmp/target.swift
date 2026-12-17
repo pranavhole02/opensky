@@ -1,4 +1,5 @@
 import Cocoa
+import Carbon
 class App: NSObject, NSApplicationDelegate {
   var window: NSWindow!, view: NSTextView!
   func applicationDidFinishLaunching(_ n: Notification) {
@@ -20,6 +21,14 @@ class App: NSObject, NSApplicationDelegate {
         self.view.inputContext?.discardMarkedText(); self.view.unmarkText()
         self.view.string = ""
         try? FileManager.default.removeItem(atPath: "/tmp/clear")
+      }
+      if let want = try? String(contentsOfFile: "/tmp/source", encoding: .utf8) {
+        try? FileManager.default.removeItem(atPath: "/tmp/source")
+        let all = TISCreateInputSourceList(nil, true).takeRetainedValue() as! [TISInputSource]
+        for s in all {
+          let p = TISGetInputSourceProperty(s, kTISPropertyInputSourceID)
+          if p != nil && (Unmanaged<CFString>.fromOpaque(p!).takeUnretainedValue() as String) == want { TISEnableInputSource(s); TISSelectInputSource(s) }
+        }
       }
       let marked = self.view.hasMarkedText() ? "MARKED" : "PLAIN"
       try? (marked + (NSApp.isActive ? " active\n" : " inactive\n") + self.view.string).write(toFile: "/tmp/target.txt", atomically: true, encoding: .utf8)

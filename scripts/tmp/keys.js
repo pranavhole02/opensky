@@ -36,65 +36,26 @@ const input = (id) => log(id + " " + execFileSync("/tmp/input", [id], { encoding
 async function main() {
   spawn("/tmp/target", [], { detached: true, stdio: "ignore" });
   await wait(5000);
-  const text = "The quick brown fox jumps over the lazy dog. ".repeat(5);
-  for (const [name, v] of Object.entries(variants)) {
+  for (const id of ["com.apple.inputmethod.SCIM.ITABC", "com.apple.inputmethod.Kotoeri.RomajiTyping.Japanese"]) {
+    input(id);
+    fs.writeFileSync("/tmp/source", id);
+    await wait(3000);
     await clear();
-    // The loop in main.js: check the window and the keyboard before each part.
-    const seen = [];
-    for (const chunk of text.match(/.{1,60}/gsu)) {
-      const window = frontWindow();
-      seen.push([window, driver.typing()].join(" "));
-      for (const part of chunk.match(/.{1,12}/gsu)) put(v, part);
-      await wait(12);
-    }
-    const t = performance.now(), after = [];
-    while (performance.now() - t < 80) { if (driver.typing()) after.push(Math.round(performance.now() - t)); await wait(5); }
-    await wait(1500);
-    log({ name, typingBeforeParts: seen, after, delivered: read()[1] === text });
-    // A key from anywhere else must still count, also right after ours.
-    put(v, "x");
-    put(variants["hid, none"], "y");
-    let noticed = false;
-    const t2 = performance.now();
-    while (performance.now() - t2 < 60) { noticed ||= driver.typing(); await wait(3); }
-    log({ name, otherKeyNoticed: noticed });
-    await wait(300);
-  }
-  const pinyin = "com.apple.inputmethod.SCIM.ITABC";
-  input(pinyin);
-  await wait(1500);
-  await clear();
-  for (const code of [45, 34]) { event([0, null], code, true); event([0, null], code, false); await wait(200); }
-  log({ control: "n i as real keys", read: read() });
-  event([0, null], 53, true); event([0, null], 53, false);
-  for (const [name, v] of Object.entries(variants)) {
-    await clear();
-    for (const c of "ni hao, (1)") put(v, c);
-    await wait(600);
-    log({ pinyin: name, read: read() });
-  }
-  input("com.apple.keylayout.ABC");
-  await wait(1000);
-  for (const name of ["hid, none", "session, none"])
-    for (const size of [12, 24, 60, 240])
-      for (const each of [12, 1]) {
-        await clear();
-        const sample = text.slice(0, size);
-        const t = performance.now();
-        for (const part of sample.match(new RegExp(".{1," + each + "}", "gsu"))) put(variants[name], part);
-        const sent = performance.now() - t;
-        while (read()[1].length < size && performance.now() - t < 20000) await wait(5);
-        log({ name, size, each, sent: Math.round(sent), shown: Math.round(performance.now() - t), ok: read()[1] === sample });
-      }
-  // Do system shortcuts still work? Command Space opens Spotlight.
-  execFileSync("/usr/bin/open", ["-a", "Calculator"]);
-  await wait(5000);
-  for (const [name, v] of Object.entries(variants)) {
-    event(v, 53, true); event(v, 53, false); event(v, 53, true); event(v, 53, false);
-    await wait(300);
-    for (const c of "38*12-17") put(v, c);
-    await wait(700);
-    execFileSync("/usr/sbin/screencapture", ["-x", "/tmp/shots/calc-" + name.replace(", ", "-") + ".png"]);
+    const real = async (codes) => { for (const code of codes) { event([0, null], code, true); event([0, null], code, false); await wait(250); } };
+    await real([45, 34]);
+    log({ control: "n i as real keys", read: read() });
+    execFileSync("/usr/sbin/screencapture", ["-x", "/tmp/shots/" + id + ".png"]);
+    await real([53, 53]);
+    for (const name of ["hid, none", "session, none"])
+      for (const sample of ["nihao, (1)", "38*12-17.5", "Anna", "你好，"])
+        for (const each of [12, 1]) {
+          await clear();
+          for (const part of sample.match(new RegExp(".{1," + each + "}", "gsu"))) put(variants[name], part);
+          await wait(900);
+          const [state, got] = read();
+          log({ id: id.split(".").at(-1), name, each, sample, state, got, ok: got === sample });
+          await real([53, 53]);
+        }
   }
 }
 main().then(() => process.exit(), (e) => { console.error(e); process.exit(1); });

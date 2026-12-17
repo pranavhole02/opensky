@@ -1,74 +1,66 @@
 // Temporary experiment. Runs only on a GitHub runner.
-const { app, BrowserWindow, screen, systemPreferences } = require("electron");
+const { app, BrowserWindow } = require("electron");
 if (!process.env.GITHUB_ACTIONS) throw Error("Runner only");
-const { execFileSync, execSync } = require("node:child_process");
+const { execSync } = require("node:child_process");
 const { setTimeout: wait } = require("node:timers/promises");
-const { PNG } = { PNG: null };
-const log = (...a) => console.log("R", ...a.map((x) => (typeof x === "string" ? x : JSON.stringify(x))));
+const log = (x) => console.log("R " + JSON.stringify(x));
 app.whenReady().then(async () => {
   const driver = require("../../app/native");
-  const { approve } = require("../../app/controls/review");
-  const { frontApp, frontWindow } = require("../../app/controls/front");
-  const { translate } = require("../../app/i18n");
-  log("trusted", systemPreferences.isTrustedAccessibilityClient(false), app.dock?.isVisible());
+  const { frontApp } = require("../../app/controls/front");
+  const everywhere = (w) => w.setVisibleOnAllWorkspaces(true, { visibleOnFullScreen: true, skipTransformProcessType: true });
   const bar = new BrowserWindow({ type: "panel", frame: false, transparent: true, width: 240, height: 42, x: 400, y: 40, alwaysOnTop: true, skipTaskbar: true, show: false, hasShadow: false, resizable: false });
+  bar.setAlwaysOnTop(true, "floating");
+  everywhere(bar);
   await bar.loadURL("data:text/html,<body style=background:black>");
-  screen.on("display-metrics-changed", (_, d, m) => log("metrics", m, d.workArea));
   execSync("echo hi > /tmp/a.txt; open -a TextEdit /tmp/a.txt");
   await wait(3000);
   bar.showInactive();
-  await wait(500);
-  log("start", { bar: bar.isFocused(), front: frontApp(), window: frontWindow() });
-  // 1. Does Opensky see its own keys as typing?
-  for (const [name, send] of [["press", () => driver.press("right")], ["type", () => driver.type("hello world")]]) {
-    const before = driver.typing();
-    const t = performance.now();
-    send();
-    const seen = [];
-    while (performance.now() - t < 120) { seen.push([Math.round(performance.now() - t), driver.typing()]); await wait(4); }
-    log(name, { before, typingSeenAt: seen.filter((s) => s[1]).map((s) => s[0]) });
-    await wait(300);
-  }
-  // 2. Is the first cursor position after a move old?
-  let late = 0, until = [];
-  for (let i = 0; i < 20; i++) {
-    const p = { x: 300 + i * 9, y: 300 };
-    driver.move(p);
-    const t = performance.now();
-    if (screen.getCursorScreenPoint().x !== p.x) late++;
-    while (screen.getCursorScreenPoint().x !== p.x && performance.now() - t < 200) await wait(1);
-    until.push(Math.round(performance.now() - t));
-  }
-  log("cursor", { late, of: 20, until });
-  // 3. Who has the keyboard after a click on Allow?
-  const frame = "data:image/jpeg;base64," + (await bar.webContents.capturePage()).resize({ width: 800, height: 500 }).toJPEG(80).toString("base64");
-  for (let round = 0; round < 3; round++) {
-    const controller = new AbortController();
-    let shown;
-    const visible = new Promise((r) => (shown = r));
-    const answer = approve({ step: { action: "press", text: "enter" }, frame, signal: controller.signal, kind: "send", app: frontApp(), words: "", item: null }, (t, v) => translate("en", t, v), { display: screen.getPrimaryDisplay(), onVisible: (v) => v && shown(), onEnd: (why) => log("ended", why) });
-    await Promise.race([visible, wait(8000)]);
-    await wait(900);
-    const panel = BrowserWindow.getAllWindows().find((w) => w !== bar);
-    const r = await panel.webContents.executeJavaScript(`(()=>{const b=[...document.querySelectorAll("button")].map(b=>{const r=b.getBoundingClientRect();return{id:b.id,t:b.textContent,x:r.x+r.width/2,y:r.y+r.height/2}});return b})()`);
-    const b = panel.getBounds();
-    log("before click", { bar: bar.isFocused(), panel: panel.isFocused(), front: frontApp()?.id, buttons: r });
-    const allow = r.find((x) => x.id === "allow") || r.at(-1);
-    const p = { x: Math.round(b.x + allow.x), y: Math.round(b.y + allow.y) };
-    driver.move(p);
-    await wait(60);
-    driver.click(p, "left", 1);
-    const t = performance.now();
-    const states = [];
-    while (performance.now() - t < 900) {
-      const s = JSON.stringify({ bar: bar.isFocused(), front: frontApp()?.id, window: frontWindow() });
-      if (s !== states.at(-1)?.[1]) states.push([Math.round(performance.now() - t), s]);
-      await wait(5);
+  const variants = {
+    "as now": [{ focusable: false }, "destroy"],
+    "panel": [{ focusable: false, type: "panel" }, "destroy"],
+    "panel, kept": [{ focusable: false, type: "panel" }, "keep"],
+    "panel, hide first": [{ focusable: false, type: "panel" }, "hide"],
+    "as now, kept": [{ focusable: false }, "keep"],
+    "panel, focusable": [{ type: "panel" }, "destroy"],
+    "panel, focusable, kept": [{ type: "panel" }, "keep"],
+  };
+  for (const dock of [true, false]) {
+    if (!dock) app.dock.hide();
+    await wait(1000);
+    for (const barShown of [true, false])
+    for (const [name, [options, end]] of Object.entries(variants)) {
+      barShown ? bar.showInactive() : bar.hide();
+      execSync("open -a TextEdit");
+      await wait(1200);
+      const w = new BrowserWindow({ frame: false, transparent: true, resizable: false, show: false, skipTaskbar: true, alwaysOnTop: true, width: 352, height: 200, x: 336, y: 90, ...options });
+      w.setContentProtection(true);
+      w.setAlwaysOnTop(true, "floating");
+      everywhere(w);
+      await w.loadURL("data:text/html,<body style=background:white><button style='position:fixed;inset:0;width:100%25;height:100%25' onclick=document.title='clicked'>Allow</button>");
+      let clicked = 0;
+      w.on("page-title-updated", (_, t) => {
+        if (t !== "clicked" || clicked) return;
+        clicked = Math.round(performance.now() - t0);
+        if (end === "destroy") w.destroy();
+        if (end === "hide") { w.hide(); setTimeout(() => w.isDestroyed() || w.destroy(), 400); }
+      });
+      w.showInactive();
+      await wait(700);
+      const before = frontApp()?.id;
+      const p = { x: 500, y: 190 };
+      driver.move(p);
+      await wait(80);
+      const t0 = performance.now();
+      driver.click(p, "left", 1);
+      const states = [];
+      while (performance.now() - t0 < 1000) {
+        const s = JSON.stringify([bar.isFocused() && "bar focused", frontApp()?.id.split(".").at(-1)]);
+        if (s !== states.at(-1)?.[1]) states.push([Math.round(performance.now() - t0), s]);
+        await wait(5);
+      }
+      log({ dock, barShown, name, before, clicked, states: states.map((x) => x.join(" ")) });
+      if (!w.isDestroyed()) w.destroy();
+      await wait(300);
     }
-    log("after click", states);
-    log("answer", await Promise.race([answer, wait(500).then(() => "none")]));
-    controller.abort();
-    execSync("open -a TextEdit");
-    await wait(1500);
   }
 }).then(() => app.exit(0), (e) => { console.error("R", e); app.exit(1); });

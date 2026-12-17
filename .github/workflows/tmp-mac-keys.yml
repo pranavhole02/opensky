@@ -32,8 +32,6 @@ jobs:
         if: always()
         run: |
           pkill -f /tmp/target || true
-          sed -i '' 's/const panel = new BrowserWindow({/&...(mac ? { type: "panel" } : {}),/' app/controls/review.js
-          git diff --stat
           node scripts/start.js scripts/tmp/focus.js 2>&1 | tee /tmp/shots/focus.log
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always()
