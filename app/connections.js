@@ -63,7 +63,7 @@ async function checkKey(id, model, key, request = fetch, region) {
   });
   response.body?.cancel().catch(() => {});
   const { status } = response;
-  if (status === 401 || (header && [400, 403].includes(status)))
+  if (status === 401 || status === 403 || (header && status === 400))
     throw new Refused(
       "{service} didn’t accept this key. Copy the whole key and try again.",
       values,
@@ -80,6 +80,11 @@ async function checkKey(id, model, key, request = fetch, region) {
     );
   if (status >= 500)
     throw new Refused("{service} isn’t answering. Try again soon.", values);
+  if (!(status >= 200 && status < 300))
+    throw new Refused(
+      "{service} didn’t accept the request. Check your access or try again.",
+      values,
+    );
 }
 
 // Red on the left, blue on the right. Only a model that sees can say so.
@@ -215,10 +220,11 @@ async function inspectServer(address, key, request = fetch, name = "") {
       throw new Refused("No answer from this address.");
     },
   );
-  const ids = (Array.isArray(list?.data) ? list.data : [])
+  const listed = (Array.isArray(list?.data) ? list.data : [])
     .map((m) => m?.id)
     .filter((id) => typeof id === "string" && modelId.test(id))
     .filter((id) => !unlikely(id));
+  const ids = [...new Set(listed)];
   if (!ids.length)
     throw new Refused(
       "This server didn’t list any models. Load one, or type its name.",

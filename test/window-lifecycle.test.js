@@ -10,6 +10,7 @@ const {
   letGo,
   mail,
   watchActiveWindow,
+  onTop,
 } = require("../app/visibility");
 
 test("showing a window over full-screen apps keeps the Dock icon", () => {
@@ -226,4 +227,49 @@ test("what the app says before the bar can listen arrives once it can", () => {
     ["ui", "opened"],
     ["ui", "busy", true],
   ]);
+});
+
+test("Windows keeps Opensky above a full-screen app, not behind the taskbar", () => {
+  // Electron puts every level below this one behind the taskbar.
+  for (const [platform, level] of [
+    ["win32", "pop-up-menu"],
+    ["darwin", "floating"],
+    ["linux", "floating"],
+  ]) {
+    const calls = [];
+    onTop({ setAlwaysOnTop: (...args) => calls.push(args) }, platform);
+    assert.deepEqual(calls, [[true, level]]);
+  }
+});
+
+test("Mac control scans can see behind the pointer without reviving dismissed marks", async () => {
+  const { MarkVisibility } = require("../app/visibility");
+  const win = fakeWindow();
+  const marks = new MarkVisibility(() => win);
+  const pause = Promise.withResolvers();
+  const first = marks.behind(async () => {
+    assert.equal(win.isVisible(), false);
+    await pause.promise;
+    return 8;
+  });
+  await marks.behind(async () => {
+    marks.show();
+    assert.equal(win.isVisible(), false);
+  });
+  assert.equal(win.isVisible(), false);
+  marks.hide();
+  pause.resolve();
+  assert.equal(await first, 8);
+  assert.equal(win.isVisible(), false);
+  await marks.behind(() => marks.show());
+  assert.equal(win.isVisible(), true);
+  assert.equal(win.isFocused(), false);
+  await assert.rejects(
+    marks.behind(async () => {
+      throw Error("cancelled");
+    }),
+    /cancelled/,
+  );
+  assert.equal(win.isVisible(), true);
+  await marks.behind(() => win.destroy());
 });

@@ -13,13 +13,15 @@ const programs = {
   music: ["Music", "spotify:"],
   camera: ["Photo Booth", "microsoft.windows.camera:"],
   spotify: ["Spotify", "spotify:"],
-  chrome: ["Google Chrome", "chrome.exe"],
+  chrome: ["Google Chrome"],
   slack: ["Slack", "slack:"],
   textedit: ["TextEdit", "notepad.exe"],
   notepad: ["TextEdit", "notepad.exe"],
 };
 const appNames = [...Object.keys(programs), ...folders];
-if (process.platform === "win32") appNames.push(...windowsApps);
+if (process.platform === "win32")
+  for (const name of windowsApps)
+    if (!appNames.includes(name)) appNames.push(name);
 // Names models often use for the same programs.
 const aliases = {
   safari: "browser",
@@ -184,13 +186,38 @@ function local(input, language, platform = process.platform) {
   for (const candidate of [input.trim(), withoutCommandPrefix(spaced), text]) {
     const chord = key.exec(candidate);
     if (!chord) continue;
-    const press = normalizeShortcut(chord[1]);
+    // Speech often omits the plus signs. Only split leading modifiers,
+    // leaving names like "page down" and the model's grammar intact.
+    let press = normalizeShortcut(chord[1]);
+    if (!press.includes("+") && press.includes(" ")) {
+      const words = press.split(" ");
+      const modifiers = [];
+      while (modifiers.length < 4 && words.length > 1) {
+        const key = normalizeShortcut(words[0]);
+        if (!/^(primary|ctrl|alt|shift|meta)$/.test(key)) break;
+        modifiers.push(key);
+        words.shift();
+      }
+      press = [...modifiers, normalizeShortcut(words.join(" "))].join("+");
+    }
     if (chordOnly.test(press)) return { action: "press", text: press };
   }
   if (text === "click") return { action: "click" };
   const record = /^record (\d+)(?: seconds?)?$/.exec(text);
   if (record) return { action: "record", seconds: +record[1] };
   return quickCommand(input, language);
+}
+
+// Exact navigation commands can run locally after a short pause.
+function navigation(step) {
+  return (
+    step?.action === "scroll" ||
+    step?.action === "open" ||
+    (step?.action === "press" &&
+      /^(?:primary\+[0-9tfl=-]|ctrl\+(?:shift\+)?tab|pageup|pagedown|left|right|up|down)$/.test(
+        step.text,
+      ))
+  );
 }
 
 // Resolve a short follow-up only after a successful local scroll. Never infer
@@ -202,9 +229,14 @@ class LocalCommands {
   reset() {
     this.previous = null;
   }
-  match(input, language = "auto") {
-    const previous = this.previous;
+  match(input, language) {
+    const step = this.peek(input, language);
     this.reset();
+    return step;
+  }
+  // The same answer, without using up the follow-up.
+  peek(input, language = "auto") {
+    const { previous } = this;
     if (
       previous &&
       this.now() - previous.at < 15000 &&
@@ -340,6 +372,7 @@ module.exports = {
   spoken,
   withoutCommandPrefix,
   local,
+  navigation,
   normalizeShortcut,
   LocalCommands,
   programs,

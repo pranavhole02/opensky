@@ -20,15 +20,42 @@ const cleanName = (name) =>
     ? name.trim().replace(/\s+/gu, " ")
     : "";
 
-function controlMap(snapshot, bounds) {
+// Where keys go, as a helper reported it. Anything odd means unknown. An odd
+// control is dropped, so that its whole window has to look the same.
+function focusData(value, token) {
+  const box = (from) => {
+    if (!from) return null;
+    const { x, y, width, height } = from;
+    return [x, y, width, height].every(
+      (n) => Number.isFinite(n) && Math.abs(n) <= 1_000_000,
+    ) &&
+      width > 0 &&
+      height > 0
+      ? { x, y, width, height }
+      : null;
+  };
+  if (!value || !token(value.window)) return null;
+  const { window, field } = value;
+  const at = token(field?.id) && box(field);
+  return {
+    window,
+    frame: box(value.frame),
+    field: at ? { id: field.id, ...at } : null,
+  };
+}
+
+function controlMap(snapshot, bounds, named = false) {
   const items = [];
   if (
     typeof snapshot?.window !== "string" ||
     !snapshot.window ||
-    !Array.isArray(snapshot.controls)
+    !Array.isArray(snapshot.controls) ||
+    (named && (snapshot.truncated || snapshot.controls.length > 512))
   )
     return items;
-  for (const control of snapshot.controls.slice(0, 128)) {
+  // Keep the other controls for the overlap check, even on a name search.
+  const controls = named ? snapshot.controls : snapshot.controls.slice(0, 128);
+  for (const control of controls) {
     if (
       !roles.has(control?.role) ||
       typeof control.id !== "string" ||
@@ -118,4 +145,12 @@ function findLabel(items, { label, button }) {
   });
   return matches.length === 1 ? matches[0] : null;
 }
-module.exports = { controlMap, hints, hit, pointTarget, findLabel, cleanName };
+module.exports = {
+  controlMap,
+  focusData,
+  hints,
+  hit,
+  pointTarget,
+  findLabel,
+  cleanName,
+};
